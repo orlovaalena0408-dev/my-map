@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Карта регионов — Leaflet + Nominatim</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-sA+e2k0f+ZB8gFQ2mJf0m6b9x3k5v+8Yv+3m4R0M2P8="
+        crossorigin=""/>
+  <style>
+    html,body,#map { height: 100%; margin:0; padding:0; }
+    #sidebar {
+      position: absolute; top: 10px; left: 10px; z-index: 1000;
+      background: rgba(255,255,255,0.95); padding: 10px; border-radius: 6px;
+      max-height: 90vh; overflow:auto; width: 320px; box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+    }
+    .region-item { margin:6px 0; font-size:14px; }
+    .status { font-size:12px; color:#555; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="sidebar">
+    <strong>Регионы для отображения</strong>
+    <div id="list"></div>
+    <div class="status" id="status">Статус: ждём…</div>
+    <hr>
+    <div style="font-size:12px;color:#444">
+      Источник геокодинга: OpenStreetMap / Nominatim (публичный). Для продакшн —
+      используйте собственный API-ключ/инстанс.
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-o9N1jz8kNf7kY6k4Z4rQb3z8Aqg3s2N2Jf1s9s+6p7Y="
+          crossorigin=""></script>
+  <script>
+    // Список регионов (как вы указали)
+    const regions = [
+      "Краснодарский край",
+      "Республика Адыгея",
+      "Ставропольский край",
+      "Кабардино-Балкарская Республика",
+      "Республика Крым",
+      "Ростовская область",
+      "Курская область",
+      "Республика Дагестан",
+      "Республика Ингушетия",
+      "Тамбовская область",
+      "Липецкая область",
+      "Владимирская область",
+      "Оренбургская область",
+      "Воронежская область",
+      "Волгоградская область",
+      "Калининградская область",
+      "Республика Казахстан",
+      "Кыргызская Республика"
+    ];
+
+    const map = L.map('map').setView([48, 40], 4); // начальный вид (широко)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    const listEl = document.getElementById('list');
+    const statusEl = document.getElementById('status');
+
+    const markers = [];
+    const bounds = L.latLngBounds();
+
+    // Функция, делающая запрос к Nominatim и добавляющая маркер/box
+    async function geocodeAndAdd(name, delayMs = 0) {
+      const itemEl = document.createElement('div');
+      itemEl.className = 'region-item';
+      itemEl.textContent = name + ' — ищем...';
+      listEl.appendChild(itemEl);
+
+      // Небольшая задержка между запросами, чтобы поменьше нагружать публичный Nominatim
+      if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
+
+      try {
+        const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(name);
+        const res = await fetch(url, {
+          headers: { 'Accept-Language': 'ru' },
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if (!data || data.length === 0) {
+          itemEl.textContent = name + ' — не найдено';
+          return;
+        }
+        const r = data[0];
+        const lat = parseFloat(r.lat);
+        const lon = parseFloat(r.lon);
+        // boundingbox: [south, north, west, east]
+        const bb = r.boundingbox ? r.boundingbox.map(parseFloat) : null;
+
+        const mark = L.marker([lat, lon]).addTo(map);
+        let popupHtml = `<b>${name}</b><br>Координаты: ${lat.toFixed(5)}, ${lon.toFixed(5)}<br>`;
+        popupHtml += `<a href="https://www.openstreetmap.org/search?query=${encodeURIComponent(name)}" target="_blank">OpenStreetMap</a>`;
+        mark.bindPopup(popupHtml);
+        markers.push(mark);
+        bounds.extend([lat, lon]);
+
+        if (bb && bb.length === 4) {
+          const south = bb[0], north = bb[1], west = bb[2], east = bb[3];
+          const rect = L.rectangle([[south, west],[north, east]], {
+            weight: 1, fill: false
+          }).addTo(map);
+          rect.bindPopup(`<b>${name} — bounding box</b>`);
+          bounds.extend([south, west]);
+          bounds.extend([north, east]);
+        }
+
+        itemEl.textContent = name + ' — найдено';
+      } catch (err) {
+        console.error('Ошибка геокодинга', name, err);
+        itemEl.textContent = name + ' — ошибка: ' + err.message;
+      }
+    }
+
+    // Выполняем геокодинг последовательно с паузой (чтобы смягчить нагрузку)
+    (async () => {
+      statusEl.textContent = 'Статус: геокодируем регионы...';
+      // пауза 800 мс между запросами — безопаснее для публичного сервиса
+      for (let i = 0; i < regions.length; i++) {
+        await geocodeAndAdd(regions[i], i === 0 ? 0 : 800);
+      }
+      if (bounds.isValid()) {
+        map.fitBounds(bounds.pad(0.15));
+      }
+      statusEl.textContent = 'Статус: завершено';
+    })();
+  </script>
+</body>
+</html>
